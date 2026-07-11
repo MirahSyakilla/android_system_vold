@@ -376,6 +376,15 @@ bool fscrypt_mount_metadata_encrypted(const std::string& blk_device, const std::
         crypto_user_blkdev.push_back(crypto_blkdev_arg.c_str());
     }
 
+    if (!needs_encrypt && android::base::GetProperty("ro.orangefox.boot", "") == "1") {
+        LOG(INFO) << "Metadata-encrypted mapper is ready at " << crypto_blkdev
+                  << "; OrangeFox recovery will mount " << mount_point << " directly";
+        if (!android::base::SetProperty("ro.crypto.metadata.enabled", "true")) {
+            LOG(WARNING) << "failed to set ro.crypto.metadata.enabled";
+        }
+        return true;
+    }
+
     if (needs_encrypt) {
         EncryptionInProgress marker(*data_rec);
         if (!marker.Mark()) return false;

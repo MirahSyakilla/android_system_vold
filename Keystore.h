@@ -121,6 +121,10 @@ class Keystore {
     // also stores the upgraded key blob.
     KeystoreOperation begin(const std::string& key, const km::AuthorizationSet& inParams,
                             km::AuthorizationSet* outParams);
+    // Begin an operation on a key stored by alias in a SELinux namespace, eg. LockSettings.
+    KeystoreOperation beginSelinuxNamespaceKey(int64_t nspace, const std::string& alias,
+                                               const km::AuthorizationSet& inParams,
+                                               km::AuthorizationSet* outParams);
 
     // Tell all Keymint devices that early boot has ended and early boot-only keys can no longer
     // be created or used.

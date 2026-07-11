@@ -223,6 +223,35 @@ KeystoreOperation Keystore::begin(const std::string& key, const km::Authorizatio
     return KeystoreOperation(cor.iOperation, cor.upgradedBlob);
 }
 
+KeystoreOperation Keystore::beginSelinuxNamespaceKey(int64_t nspace, const std::string& alias,
+                                                     const km::AuthorizationSet& inParams,
+                                                     km::AuthorizationSet* outParams) {
+    ks2::KeyDescriptor keyDesc = {
+            .domain = ks2::Domain::SELINUX,
+            .nspace = nspace,
+            .alias = alias,
+            .blob = std::nullopt,
+    };
+
+    ks2::CreateOperationResponse cor;
+    auto rc = securityLevel->createOperation(keyDesc, inParams.vector_data(), true, &cor);
+    if (logKeystore2ExceptionIfPresent(rc, "createOperation")) {
+        if (rc.getExceptionCode() == EX_SERVICE_SPECIFIC)
+            return KeystoreOperation((km::ErrorCode)rc.getServiceSpecificError());
+        else
+            return KeystoreOperation();
+    }
+
+    if (!cor.iOperation) {
+        LOG(ERROR) << "keystore2 createOperation didn't return an operation for " << alias;
+        return KeystoreOperation();
+    }
+
+    if (outParams && cor.parameters) *outParams = cor.parameters->keyParameter;
+
+    return KeystoreOperation(cor.iOperation, cor.upgradedBlob);
+}
+
 void Keystore::earlyBootEnded() {
     ::ndk::SpAIBinder binder(AServiceManager_waitForService(maintenance_service_name));
     auto maint_service = ks2_maint::IKeystoreMaintenance::fromBinder(binder);

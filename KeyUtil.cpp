@@ -16,6 +16,7 @@
 
 #include "KeyUtil.h"
 
+#include <errno.h>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -25,6 +26,7 @@
 #include <linux/fscrypt.h>
 #include <openssl/sha.h>
 #include <sys/ioctl.h>
+#include <unistd.h>
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
@@ -288,10 +290,15 @@ bool evictKey(const std::string& mountpoint, const EncryptionPolicy& policy) {
 bool retrieveOrGenerateKey(const std::string& key_path, const std::string& tmp_path,
                            const KeyAuthentication& key_authentication, const KeyGeneration& gen,
                            KeyBuffer* key) {
-    if (pathExists(key_path)) {
+    errno = 0;
+    if (access(key_path.c_str(), F_OK) == 0) {
         LOG(DEBUG) << "Key exists, using: " << key_path;
         if (!retrieveKey(key_path, key_authentication, key)) return false;
     } else {
+        if (errno != ENOENT) {
+            PLOG(ERROR) << "Cannot determine whether key exists at " << key_path;
+            return false;
+        }
         if (!gen.allow_gen) {
             LOG(ERROR) << "No key found in " << key_path;
             return false;

@@ -69,6 +69,7 @@ using android::vold::IsFilesystemSupported;
 using android::vold::kEmptyAuthentication;
 using android::vold::KeyBuffer;
 using android::vold::KeyGeneration;
+using android::vold::neverGen;
 using android::vold::retrieveKey;
 using android::vold::retrieveOrGenerateKey;
 using android::vold::SetDefaultAcl;
@@ -334,6 +335,35 @@ static bool init_data_file_encryption_options() {
     return true;
 }
 
+static bool IsRecoveryFscryptHost() {
+#if defined(__ANDROID_RECOVERY__)
+    return true;
+#else
+    // Signed user recovery cannot reliably set ro.orangefox.boot/ro.twrp.boot
+    // at runtime because ro.* properties are read-only after init. Keep the
+    // property checks for older builds, but also recognize recovery from boot
+    // mode and recovery-only runtime files.
+    return android::base::GetProperty("ro.orangefox.boot", "") == "1" ||
+           android::base::GetProperty("ro.twrp.boot", "") == "1" ||
+           android::base::GetProperty("ro.bootmode", "") == "recovery" ||
+           android::base::GetProperty("ro.boot.mode", "") == "recovery" ||
+           access("/tmp/recovery.log", F_OK) == 0 ||
+           access("/sbin/recovery", X_OK) == 0 ||
+           access("/system/bin/recovery", X_OK) == 0;
+#endif
+}
+
+static bool write_data_key_ref_or_ignore_in_recovery(const std::string& value,
+                                                     const std::string& filename) {
+    if (android::vold::writeStringToFile(value, filename)) return true;
+    if (IsRecoveryFscryptHost()) {
+        PLOG(WARNING) << "Ignoring recovery-only failure writing fscrypt key reference "
+                      << filename;
+        return true;
+    }
+    return false;
+}
+
 static bool install_storage_key(const std::string& mountpoint, const EncryptionOptions& options,
                                 const KeyBuffer& key, EncryptionPolicy* policy) {
     if (options.version == 0) {
@@ -537,8 +567,13 @@ bool fscrypt_initialize_systemwide_keys() {
     if (!init_data_file_encryption_options()) return false;
 
     KeyBuffer device_key;
+    const KeyGeneration device_key_gen =
+            IsRecoveryFscryptHost() ? neverGen() : makeGen(s_data_options);
+    if (IsRecoveryFscryptHost()) {
+        LOG(INFO) << "Recovery fscrypt host: reusing existing systemwide data key only";
+    }
     if (!retrieveOrGenerateKey(device_key_path, device_key_temp, kEmptyAuthentication,
-                               makeGen(s_data_options), &device_key))
+                               device_key_gen, &device_key))
         return false;
 
     // This initializes s_device_policy, which is a global variable so that
@@ -552,20 +587,29 @@ bool fscrypt_initialize_systemwide_keys() {
         return false;
     }
     std::string options_filename = std::string(DATA_MNT_POINT) + fscrypt_key_mode;
-    if (!android::vold::writeStringToFile(options_string, options_filename)) return false;
+    if (!write_data_key_ref_or_ignore_in_recovery(options_string, options_filename)) return false;
 
     std::string ref_filename = std::string(DATA_MNT_POINT) + fscrypt_key_ref;
-    if (!android::vold::writeStringToFile(s_device_policy.key_raw_ref, ref_filename)) return false;
+    if (!write_data_key_ref_or_ignore_in_recovery(s_device_policy.key_raw_ref, ref_filename)) {
+        return false;
+    }
     LOG(INFO) << "Wrote system DE key reference to:" << ref_filename;
 
     KeyBuffer per_boot_key;
     if (!generateStorageKey(makeGen(s_data_options), &per_boot_key)) return false;
     EncryptionPolicy per_boot_policy;
-    if (!install_storage_key(DATA_MNT_POINT, s_data_options, per_boot_key, &per_boot_policy))
+    if (!install_storage_key(DATA_MNT_POINT, s_data_options, per_boot_key, &per_boot_policy)) {
+        if (IsRecoveryFscryptHost()) {
+            LOG(WARNING) << "Ignoring recovery-only failure installing per-boot fscrypt key";
+            return true;
+        }
         return false;
+    }
     std::string per_boot_ref_filename = std::string("/data") + fscrypt_key_per_boot_ref;
-    if (!android::vold::writeStringToFile(per_boot_policy.key_raw_ref, per_boot_ref_filename))
+    if (!write_data_key_ref_or_ignore_in_recovery(per_boot_policy.key_raw_ref,
+                                                  per_boot_ref_filename)) {
         return false;
+    }
     LOG(INFO) << "Wrote per boot key reference to:" << per_boot_ref_filename;
 
     return true;
