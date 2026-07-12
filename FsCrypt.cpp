@@ -1086,7 +1086,18 @@ bool fscrypt_prepare_user_storage(const std::string& volume_uuid, userid_t user_
             android::vold::RestoreconRecursive(misc_ce_path);
         }
     }
-    if (!prepare_subdirs("prepare", volume_uuid, user_id, flags)) return false;
+    // Recovery only needs the storage keys and policies above to make an
+    // existing user's files readable.  The helper below prepares app/runtime
+    // directories for a normal Android boot and, in a recovery ramdisk, cannot
+    // enter its usual vold_prepare_subdirs domain because the copied executable
+    // is backed by rootfs instead of vold_prepare_subdirs_exec.  Do not broaden
+    // recovery policy to mutate those app directories; Android will prepare
+    // them during its own boot.
+    if (IsRecoveryFscryptHost()) {
+        LOG(INFO) << "Recovery fscrypt host: skipping supplemental user subdirectory preparation";
+    } else if (!prepare_subdirs("prepare", volume_uuid, user_id, flags)) {
+        return false;
+    }
 
     return true;
 }
